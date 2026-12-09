@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en-MY">
+<head>
+  <meta charset="utf-8">
+  <title>Duit</title>
+  <meta name="claude:search" content="A personal money tracker in ringgit for one person's phone: record money in, money out and transfers across cash, e-wallets, banks, credit cards and pay later. It tracks instalments, bills, budgets, savings goals and debts with friends, and shows reports. Clean mobile app look with a bottom tab bar that follows the phone's light or dark mode.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Duit">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <main id="main" class="wrap">
+    <p class="loading">Loading your money…</p>
+  </main>
+  <noscript><p class="wrap">Duit needs JavaScript turned on in Safari settings.</p></noscript>
+  <nav class="tabbar" aria-label="Main">
+    <a href="#/home" data-route="home"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span>Home</span></a>
+    <a href="#/activity" data-route="activity"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Activity</span></a>
+    <button id="add-btn" type="button" aria-label="Add an entry"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+    <a href="#/plan" data-route="plan"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M9 3v4M15 3v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Plan</span></a>
+    <a href="#/reports" data-route="reports"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Reports</span></a>
+  </nav>
+</body>
+</html>
