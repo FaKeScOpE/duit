@@ -1,6 +1,7 @@
 // App shell: routing, the shared context every screen receives, lock and startup.
 import * as store from './store.js';
 import { autoPostDue } from './actions.js';
+import { removeUnused } from './receipts.js';
 import { byId } from './model.js';
 import { periodOf, shiftPeriod, todayStr } from './money.js';
 import { mount, toast } from './ui/dom.js';
@@ -138,6 +139,9 @@ function boot() {
   if (store.get().settings.pinHash) showLock();
   store.requestPersistence();
   registerServiceWorker();
+  // Photos of deleted entries are only cleared on the next start, so Undo can still bring them back.
+  // Never on a fresh or damaged start: with no entries loaded, every photo would look unused.
+  if (!loaded.fresh && !loaded.damaged && !loaded.unavailable && 'indexedDB' in window) removeUnused(store.get).catch(() => {});
 }
 
 boot();

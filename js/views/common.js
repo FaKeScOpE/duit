@@ -33,6 +33,9 @@ export function txSubtitle(state, t) {
   if (t.method) bits.push(t.method);
   if (t.instalments?.count > 1) bits.push(`${t.instalments.count} instalments`);
   if (t.fee) bits.push(`fee ${formatRM(t.fee)}`);
+  if (t.goalId) bits.push(`for ${byId(state.goals || [], t.goalId)?.name || 'a goal'}`);
+  if (t.taxRelief) bits.push('tax relief');
+  if (t.receipts?.length) bits.push(t.receipts.length > 1 ? `${t.receipts.length} receipts` : 'receipt');
   return bits.join(' · ');
 }
 

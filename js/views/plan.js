@@ -1,10 +1,11 @@
-// Plan tab: a shell with five sections, each in its own module.
+// Plan tab: a shell with six sections, each in its own module.
 import { html } from '../ui/dom.js';
 import * as bills from './bills.js';
 import * as paylater from './paylater.js';
 import * as budgets from './budgets.js';
 import * as goals from './goals.js';
 import * as debts from './debts.js';
+import * as reminders from './reminders.js';
 
 const SECTIONS = [
   { id: 'bills', label: 'Bills', mod: bills },
@@ -12,6 +13,7 @@ const SECTIONS = [
   { id: 'budgets', label: 'Budgets', mod: budgets },
   { id: 'goals', label: 'Goals', mod: goals },
   { id: 'debts', label: 'Debts', mod: debts },
+  { id: 'reminders', label: 'Reminders', mod: reminders },
 ];
 
 const current = (ctx) => SECTIONS.find((s) => s.id === ctx.route.sub) || SECTIONS[0];

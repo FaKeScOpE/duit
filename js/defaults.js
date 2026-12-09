@@ -10,7 +10,14 @@ export const ACCOUNT_TYPES = {
   paylater: { label: 'Pay later', liability: true },
 };
 
-export const METHODS = ['Card', 'Transfer', 'DuitNow QR', 'FPX', 'Auto-debit', 'Online'];
+/** What a card or pay later account shows as its main figure. */
+export const DISPLAY_MODES = {
+  owed: 'What I owe',
+  available: 'Limit left to spend',
+  used: 'Used this month',
+};
+
+export const METHODS =['Card', 'Transfer', 'DuitNow QR', 'FPX', 'Auto-debit', 'Online'];
 
 export const DEFAULT_METHOD = { cash: '', ewallet: 'DuitNow QR', bank: 'Card', credit: 'Card', paylater: 'Online' };
 
@@ -34,13 +41,13 @@ export function defaultAccounts() {
     account('acc-tng', "Touch 'n Go eWallet", 'ewallet', '#1c64f2'),
     account('acc-pbb', 'Public Bank', 'bank', '#d6336c'),
     account('acc-mbb', 'Maybank', 'bank', '#d9a400'),
-    account('acc-uob', 'UOB Credit Card', 'credit', '#1b2a6b', { limit: 0, dueDay: 0 }),
-    account('acc-spl', 'Shopee PayLater', 'paylater', '#ee4d2d', { limit: 0, dueDay: 0 }),
-    account('acc-atome', 'Atome Card', 'paylater', '#7a8c00', { limit: 0, dueDay: 0 }),
+    account('acc-uob', 'UOB Credit Card', 'credit', '#1b2a6b', { limit: 0, dueDay: 0, display: 'used' }),
+    account('acc-spl', 'Shopee PayLater', 'paylater', '#ee4d2d', { limit: 0, dueDay: 0, display: 'owed', openingDue: '' }),
+    account('acc-atome', 'Atome Card', 'paylater', '#7a8c00', { limit: 0, dueDay: 0, display: 'owed', openingDue: '' }),
   ];
 }
 
-const cat = (id, name, kind, color) => ({ id, name, kind, color, archived: false });
+const cat = (id, name, kind, color, extra = {}) => ({ id, name, kind, color, archived: false, ...extra });
 
 export function defaultCategories() {
   return [
@@ -60,6 +67,9 @@ export function defaultCategories() {
     cat('c-family', 'Family', 'expense', '#9c36b5'),
     cat('c-gift', 'Gifts & donations', 'expense', '#c92a2a'),
     cat('c-travel', 'Travel', 'expense', '#1971c2'),
+    cat('c-insure', 'Insurance', 'expense', '#0b7285'),
+    cat('c-loan', 'Loans (car, house, PTPTN)', 'expense', '#5f3dc4'),
+    cat('c-savings', 'Savings put aside', 'expense', '#0ca678', { savings: true }),
     cat('c-fees', 'Fees & interest', 'expense', '#868e96'),
     cat('c-other', 'Other spending', 'expense', '#adb5bd'),
     cat('i-salary', 'Salary', 'income', '#0e9f6e'),
@@ -73,6 +83,61 @@ export function defaultCategories() {
 }
 
 export const FEE_CATEGORY_ID = 'c-fees';
+export const SAVINGS_CATEGORY_ID = 'c-savings';
+
+/** Categories added after the first release; older data gets them once (see backup.js). */
+export const NEW_CATEGORY_IDS = ['c-insure', 'c-loan', 'c-savings'];
+
+/**
+ * Malaysian personal income tax reliefs worth keeping receipts for.
+ * Limits are the usual yearly caps; LHDN changes them in the Budget, so they are a guide, not advice.
+ */
+export const TAX_RELIEFS = {
+  lifestyle: { label: 'Lifestyle (books, phone, PC, internet)', cap: 250000 },
+  sports: { label: 'Sports equipment and gym', cap: 100000 },
+  medical: { label: 'Medical, check-up, dental (self, spouse, child)', cap: 1000000 },
+  parents: { label: 'Medical for parents', cap: 800000 },
+  education: { label: 'Education fees (self)', cap: 700000 },
+  lifeins: { label: 'Life insurance / takaful', cap: 300000 },
+  medins: { label: 'Education and medical insurance', cap: 400000 },
+  sspn: { label: 'SSPN savings', cap: 800000 },
+  prs: { label: 'PRS / deferred annuity', cap: 300000 },
+  childcare: { label: 'Childcare / kindergarten', cap: 300000 },
+  ev: { label: 'EV charging, composting', cap: 250000 },
+  donation: { label: 'Approved donations (zakat is separate)', cap: 0 },
+};
+
+/** Ready-made repeating items: tap one to fill the form. */
+export const RECURRING_PRESETS = [
+  { name: 'Mobile plan', categoryId: 'c-phone', freq: 'monthly', method: 'Auto-debit' },
+  { name: 'Home internet', categoryId: 'c-phone', freq: 'monthly', method: 'Auto-debit' },
+  { name: 'Life / medical insurance', categoryId: 'c-insure', freq: 'monthly', method: 'Auto-debit', tax: 'lifeins' },
+  { name: 'Car insurance', categoryId: 'c-insure', freq: 'yearly', method: 'Online' },
+  { name: 'Road tax', categoryId: 'c-trans', freq: 'yearly', method: 'Online' },
+  { name: 'TNB electricity', categoryId: 'c-bills', freq: 'monthly', method: 'FPX' },
+  { name: 'Water', categoryId: 'c-bills', freq: 'monthly', method: 'FPX' },
+  { name: 'Rent', categoryId: 'c-home', freq: 'monthly', method: 'Transfer' },
+  { name: 'Car loan', categoryId: 'c-loan', freq: 'monthly', method: 'Auto-debit' },
+  { name: 'PTPTN', categoryId: 'c-loan', freq: 'monthly', method: 'Auto-debit' },
+  { name: 'Streaming', categoryId: 'c-subs', freq: 'monthly', method: 'Card' },
+  { name: 'Gym', categoryId: 'c-health', freq: 'monthly', method: 'Card', tax: 'sports' },
+  { name: 'Savings transfer', categoryId: 'c-savings', freq: 'monthly', method: 'Transfer' },
+  { name: 'Salary', categoryId: 'i-salary', freq: 'monthly', type: 'income' },
+];
+
+/** Things worth a reminder that are not payments. */
+export const REMINDER_PRESETS = [
+  { name: 'Passport expires', repeat: 'none', lead: 180 },
+  { name: 'Road tax renewal', repeat: 'yearly', lead: 14 },
+  { name: 'Car insurance renewal', repeat: 'yearly', lead: 30 },
+  { name: 'Driving licence renewal', repeat: 'none', lead: 30 },
+  { name: 'Warranty ends', repeat: 'none', lead: 30 },
+  { name: 'Car service', repeat: 'none', lead: 7 },
+  { name: 'Submit tax (e-Filing)', repeat: 'yearly', lead: 14 },
+  { name: 'Anniversary / birthday', repeat: 'yearly', lead: 7 },
+];
+
+export const REMINDER_REPEATS = { none: 'Once', monthly: 'Every month', yearly: 'Every year' };
 
 export function emptyState() {
   return {
@@ -85,12 +150,14 @@ export function emptyState() {
     plans: [],
     goals: [],
     debts: [],
+    reminders: [],
     settings: {
       periodStartDay: 1,
       pinHash: '',
       pinSalt: '',
       lastBackupAt: '',
       onboarded: false,
+      catsAdded: NEW_CATEGORY_IDS,
     },
   };
 }

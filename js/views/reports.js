@@ -2,7 +2,8 @@
 import { html } from '../ui/dom.js';
 import { inOutColumns, valueLine } from '../ui/charts.js';
 import { daysBetween, formatDate, formatRM, periodDays } from '../money.js';
-import { byId, periodSummary, trend } from '../model.js';
+import { byId, periodSummary, taxReliefTotals, trend } from '../model.js';
+import { TAX_RELIEFS } from '../defaults.js';
 import { badge, periodNav, safeColor, txTitle } from './common.js';
 
 const TREND_PERIODS = 6;
@@ -10,6 +11,7 @@ const TREND_PERIODS = 6;
 function headline(s) {
   if (!s.income && !s.expense) return 'No entries in this period yet';
   if (!s.income) return `You spent ${formatRM(s.expense)} with no income recorded`;
+  if (s.net >= 0 && s.saved) return `You put aside ${formatRM(s.saved)} and kept ${formatRM(s.net)} more`;
   if (s.net >= 0) return `You kept ${formatRM(s.net)}, ${s.savingsRate}% of what came in`;
   return `You spent ${formatRM(-s.net)} more than came in`;
 }
@@ -78,13 +80,38 @@ export function render(ctx) {
           <div class="card-head"><h2>Income</h2></div>
           ${s.incomeByCategory.length ? barRows(ctx, s.incomeByCategory, { total: s.income, nameOf: (id) => cat(id)?.name || 'Other', colorOf: (id) => cat(id)?.color }) : html`<p class="muted">No income recorded.</p>`}
         </section>
+        ${s.saved ? html`
+          <section class="card">
+            <div class="card-head"><h2>Put aside for goals</h2><span class="amt strong pos">${formatRM(s.saved)}</span></div>
+            <p class="hint">Money sent to savings is not counted as spending.</p>
+          </section>` : ''}
         ${s.largest ? html`
           <section class="card">
             <div class="card-head"><h2>Biggest single spend</h2></div>
             <div class="row static">${badge(cat(s.largest.categoryId)?.name, cat(s.largest.categoryId)?.color)}<span class="row-main"><span class="row-title">${txTitle(ctx.state, s.largest)}</span><span class="row-sub">${formatDate(s.largest.date, { weekday: true })}</span></span><span class="amt">${formatRM(s.largest.amount)}</span></div>
           </section>` : ''}
       </div>
-    </div>`;
+    </div>
+    ${taxCard(ctx, Number(period.end.slice(0, 4)))}`;
+}
+
+/** Spending tagged as tax relief this year, against the usual caps. */
+function taxCard(ctx, year) {
+  const rows = taxReliefTotals(ctx.state, year, TAX_RELIEFS);
+  return html`
+    <section class="card">
+      <div class="card-head"><h2>Tax relief ${year}</h2>${rows.length ? html`<span class="amt strong">${formatRM(rows.reduce((t, r) => t + Math.min(r.amount, r.cap || r.amount), 0))}</span>` : ''}</div>
+      ${rows.length ? html`<div class="rows">${rows.map((r) => html`
+        <div class="row static">
+          <span class="row-main">
+            <span class="row-title">${r.label}</span>
+            <span class="row-sub">${r.count} ${r.count === 1 ? 'entry' : 'entries'} · ${r.withReceipt === r.count ? 'all with receipts' : html`<span class="late">${r.count - r.withReceipt} without receipt</span>`}${r.cap ? ` · limit ${formatRM(r.cap)}` : ''}</span>
+          </span>
+          <span class="amt ${r.cap && r.amount > r.cap ? 'neg' : ''}">${formatRM(r.amount)}</span>
+        </div>`)}</div>
+        <p class="hint">Limits are the usual yearly caps; check hasil.gov.my before filing. LHDN can ask for receipts for 7 years.</p>`
+        : html`<p class="muted">Tag spending like books, gadgets, medical check-ups or insurance as tax relief when you add it, and it adds up here for e-Filing.</p>`}
+    </section>`;
 }
 
 export function after(root, ctx) {

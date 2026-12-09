@@ -3,9 +3,10 @@ import { html, openSheet, readFields, showError, confirmSheet, toast } from '../
 import { icon } from '../ui/icons.js';
 import { ACCOUNT_TYPES, PALETTE, emptyState } from '../defaults.js';
 import { formatDate, formatRM, parseAmount, senToInput } from '../money.js';
-import { accountInfo, balances, byId, isLiability } from '../model.js';
+import { accountFigure, accountInfo, accountUsage, balances, byId, isLiability, openingForCurrent } from '../model.js';
 import { removeCategory, saveAccount, saveCategory, updateSettings } from '../actions.js';
 import { makeBackup, parseBackupFile, toCSV } from '../backup.js';
+import { exportReceipts, importReceipts } from '../receipts.js';
 import * as store from '../store.js';
 import { badge, chips, formError, moneyField, textField } from './common.js';
 import { openAccountForm } from './accounts.js';
@@ -14,7 +15,7 @@ import { buildSample } from '../sample.js';
 
 // ---------- backups ----------
 
-async function shareOrDownload(filename, text, type) {
+export async function shareOrDownload(filename, text, type) {
   const file = new File([text], filename, { type });
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -36,7 +37,15 @@ async function shareOrDownload(filename, text, type) {
 
 export async function exportBackup(ctx) {
   const stamp = new Date().toISOString();
-  const done = await shareOrDownload(`money-backup-${ctx.today}.json`, makeBackup(ctx.state, stamp), 'application/json');
+  // Receipt photos go in the same file, so one backup brings everything back.
+  let receipts = { map: null, missing: 0 };
+  try {
+    receipts = await exportReceipts(ctx.state);
+  } catch {
+    toast('Receipt photos could not be read, so this backup has your entries but not the photos.', null, 8000);
+  }
+  if (receipts.missing) toast(`${receipts.missing} receipt photo(s) could not be found and are not in this backup.`, null, 8000);
+  const done = await shareOrDownload(`money-backup-${ctx.today}.json`, makeBackup(ctx.state, stamp, receipts.map), 'application/json');
   if (!done) return;
   store.apply(updateSettings(ctx.state, { lastBackupAt: `${ctx.today}T${stamp.slice(11)}` }));
   ctx.notify('Backup saved. Keep it in Files or iCloud Drive.');
@@ -57,25 +66,45 @@ function importBackup(ctx) {
     const count = parsed.state.transactions.length;
     const yes = await confirmSheet({ title: 'Restore this backup?', message: `It has ${count} entries. Everything currently in the app is replaced.`, confirm: 'Restore', danger: true });
     if (!yes) return;
-    ctx.replaceWithUndo(parsed.state, `Restored ${count} entries`);
+    let photos = 0;
+    try {
+      photos = await importReceipts(parsed.receipts);
+    } catch {
+      toast('Your entries are back, but the receipt photos could not be saved. Your phone storage may be full.', null, 10_000);
+    }
+    ctx.replaceWithUndo(parsed.state, `Restored ${count} entries${photos ? ` and ${photos} receipts` : ''}`);
   });
   input.click();
 }
 
 // ---------- starting balances ----------
 
+/** How each account is asked for: balance, what you owe, or (for limit-tracked cards) what is available. */
+function askMode(a) {
+  if (!isLiability(a)) return 'balance';
+  return a.display === 'available' && a.limit ? 'available' : 'owed';
+}
+
+const ASK_LABEL = { balance: '', owed: ' (owed now)', available: ' (available now)' };
+
 export function openOpeningSheet(ctx) {
   const accounts = ctx.state.accounts.filter((a) => !a.archived);
+  const bal = balances(ctx.state);
+  const current = (a) => {
+    const info = accountInfo(a, bal.get(a.id) || 0);
+    const v = { balance: info.balance, owed: info.owed, available: info.available }[askMode(a)];
+    return v ? senToInput(v) : '';
+  };
   openSheet({
-    title: 'Starting balances',
+    title: 'Balances right now',
     render: () => html`
-      <p class="lead">What is in each account right now? For cards and pay later, enter what you owe. Leave blank for zero.</p>
+      <p class="lead">What is in each account right now, and what you owe on cards and pay later? Leave blank for zero. Entries you already recorded are kept.</p>
       <form class="form" novalidate>
-        ${accounts.map((a) => moneyField({ name: a.id, label: `${a.name}${isLiability(a) ? ' (owed)' : ''}`, value: a.opening ? senToInput(Math.abs(a.opening)) : '' }))}
+        ${accounts.map((a) => moneyField({ name: a.id, label: `${a.name}${ASK_LABEL[askMode(a)]}`, value: current(a) }))}
         ${formError()}
         <button class="btn primary wide" type="button" data-act="save">Save balances</button>
       </form>
-      <p class="hint">Add or rename accounts any time in Settings.</p>`,
+      <p class="hint">To enter a card as "available" instead of "owed", set its limit and choose "Limit left to spend" in the account's settings.</p>`,
     on: {
       save: (api) => {
         const f = readFields(api.el);
@@ -83,7 +112,11 @@ export function openOpeningSheet(ctx) {
         for (const a of accounts) {
           const v = f[a.id] ? parseAmount(f[a.id]) : 0;
           if (v == null) return showError(api.el, `Check the amount for ${a.name}.`);
-          state = saveAccount(state, { ...a, opening: isLiability(a) ? -v : v }).state;
+          const mode = askMode(a);
+          if (mode === 'available' && v > a.limit) return showError(api.el, `${a.name}: available can not be more than the RM ${(a.limit / 100).toFixed(2)} limit.`);
+          const target = mode === 'available' ? -(a.limit - v) : mode === 'owed' ? -v : v;
+          const live = state.accounts.find((x) => x.id === a.id);
+          state = saveAccount(state, { ...live, opening: openingForCurrent(state, live, target) }).state;
         }
         store.apply(updateSettings(state, { onboarded: true }));
         api.close();
@@ -141,8 +174,8 @@ export function render(ctx) {
     <section class="card">
       <div class="card-head"><h2>Accounts</h2><span class="btn-pair"><button class="btn small ghost" type="button" data-act="opening">Balances</button><button class="btn small primary" type="button" data-act="add-account">Add</button></span></div>
       <div class="rows">${accounts.map((a) => {
-        const info = accountInfo(a, bal.get(a.id) || 0);
-        return html`<button class="row${a.archived ? ' off' : ''}" type="button" data-act="edit-account" data-id="${a.id}">${badge(a.name, a.color)}<span class="row-main"><span class="row-title">${a.name}</span><span class="row-sub">${ACCOUNT_TYPES[a.type].label}${a.archived ? ' · hidden' : ''}${a.dueDay ? ` · due day ${a.dueDay}` : ''}</span></span><span class="amt">${formatRM(isLiability(a) ? info.owed : info.balance)}</span></button>`;
+        const fig = accountFigure(a, accountInfo(a, bal.get(a.id) || 0), accountUsage(ctx.state, a.id, ctx.currentPeriod()));
+        return html`<button class="row${a.archived ? ' off' : ''}" type="button" data-act="edit-account" data-id="${a.id}">${badge(a.name, a.color)}<span class="row-main"><span class="row-title">${a.name}</span><span class="row-sub">${ACCOUNT_TYPES[a.type].label}${a.archived ? ' · hidden' : ''}${a.dueDay ? ` · due day ${a.dueDay}` : ''}</span></span><span class="amt-stack"><span class="amt">${formatRM(fig.amount)}</span>${fig.caption ? html`<small>${fig.caption}</small>` : ''}</span></button>`;
       })}</div>
     </section>
     <section class="card">
@@ -166,7 +199,7 @@ export function render(ctx) {
     <section class="card">
       <div class="card-head"><h2>Backup</h2></div>
       <p class="sub">Your data is stored only on this phone, in this app. Save a backup to Files or iCloud Drive now and then, and before changing phones. ${s.lastBackupAt ? `Last backup: ${formatDate(s.lastBackupAt.slice(0, 10), { year: true })}.` : 'No backup yet.'}</p>
-      <div class="row-btns wrap">
+      <div class="row-btns multi">
         <button class="btn primary" type="button" data-act="backup">${icon('download', 18)}Back up now</button>
         <button class="btn" type="button" data-act="restore">${icon('upload', 18)}Restore</button>
         <button class="btn ghost" type="button" data-act="csv">Export spreadsheet (CSV)</button>

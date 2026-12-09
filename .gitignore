@@ -1,0 +1,6 @@
+.claude/
+node_modules/
+# Never publish your money data
+money-backup-*
+*.csv
+*.ics

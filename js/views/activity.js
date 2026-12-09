@@ -2,7 +2,7 @@
 import { html, mount, raw } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { formatRM, relativeDay } from '../money.js';
-import { filterTransactions } from '../model.js';
+import { filterTransactions, savingsCategoryIds } from '../model.js';
 import { activeAccounts, chips, emptyState, periodNav, txRow } from './common.js';
 
 const PAGE = 150;
@@ -27,9 +27,10 @@ function listMarkup(ctx) {
   const txs = filterTransactions(ctx.state, { ...ui, ...range(ctx) });
   let income = 0;
   let expense = 0;
+  const savingIds = savingsCategoryIds(ctx.state); // money put aside is saved, not spent (same as Home)
   for (const t of txs) {
     if (t.type === 'income') income += t.amount;
-    if (t.type === 'expense') expense += t.amount;
+    if (t.type === 'expense' && !savingIds.has(t.categoryId)) expense += t.amount;
     expense += t.fee || 0;
   }
   if (!txs.length) {

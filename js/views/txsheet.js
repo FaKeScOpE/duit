@@ -1,11 +1,12 @@
 // The add / edit sheet for money out, money in and transfers.
 import { html, openSheet, showError, confirmSheet } from '../ui/dom.js';
-import { DEFAULT_METHOD, METHODS } from '../defaults.js';
+import { DEFAULT_METHOD, METHODS, TAX_RELIEFS } from '../defaults.js';
 import { addDays, formatDate, formatRM, parseAmount, senToInput } from '../money.js';
-import { accountInfo, balances, byId, isLiability, nextBillDate, splitInstalments } from '../model.js';
+import { accountInfo, balances, byId, isLiability, nextBillDate, savingsCategoryIds, splitInstalments } from '../model.js';
+import { addReceipt, receiptUrl } from '../receipts.js';
 import { deleteTransaction, saveTransaction } from '../actions.js';
 import * as store from '../store.js';
-import { activeAccounts, activeCategories, chips, formError, moneyField, textField } from './common.js';
+import { activeAccounts, activeCategories, chips, formError, moneyField, selectField, textField } from './common.js';
 
 const TYPES = [
   { value: 'expense', label: 'Money out' },
@@ -42,6 +43,9 @@ function makeDraft(state, today, tx, prefill) {
       count: tx.instalments?.count || 1,
       firstDue: tx.instalments?.firstDue || '',
       firstDueTouched: Boolean(tx.instalments),
+      receipts: tx.receipts || [],
+      goalId: tx.goalId || '',
+      taxRelief: tx.taxRelief || '',
     };
   }
   const type = prefill.type || 'expense';
@@ -60,8 +64,20 @@ function makeDraft(state, today, tx, prefill) {
     count: 1,
     firstDue: '',
     firstDueTouched: false,
+    receipts: [],
+    goalId: prefill.goalId || '',
+    taxRelief: prefill.taxRelief || '',
   };
 }
+
+/** Money put aside is sent by transfer, not paid by card. */
+function savingsMethod(state, d, patch = {}) {
+  if (!('categoryId' in patch || 'accountId' in patch) && patch !== INITIAL) return d;
+  const account = byId(state.accounts, d.accountId);
+  if (!savingsCategoryIds(state).has(d.categoryId) || !account || account.type === 'cash') return d;
+  return { ...d, method: 'Transfer' };
+}
+const INITIAL = {};
 
 const isPaylaterBuy = (state, d) => d.type === 'expense' && byId(state.accounts, d.accountId)?.type === 'paylater';
 
@@ -83,11 +99,51 @@ function instalmentPreview(d) {
   return `${d.count} × ${formatRM(parts[0])}, first on ${formatDate(d.firstDue, { year: true })}`;
 }
 
+/** Spell out how a transfer moves both accounts, e.g. paying Atome with UOB. */
 function transferHint(state, d) {
+  const from = byId(state.accounts, d.accountId);
   const to = byId(state.accounts, d.toAccountId);
-  if (!to || !isLiability(to)) return '';
-  const owed = accountInfo(to, balances(state).get(to.id) || 0).owed;
-  return owed ? `${to.name} owes ${formatRM(owed)}. This payment brings it down.` : `${to.name} has nothing owing.`;
+  const bal = balances(state);
+  const parts = [];
+  if (to && isLiability(to)) {
+    const info = accountInfo(to, bal.get(to.id) || 0);
+    parts.push(info.owed ? `${to.name} owes ${formatRM(info.owed)}; this lowers it${to.limit ? ' and frees up the same amount of limit' : ''}.` : `${to.name} has nothing owing.`);
+  }
+  if (from && isLiability(from)) parts.push(`It counts as ${from.name} use this month and adds to what you owe on it.`);
+  return parts.join(' ');
+}
+
+/** Full-size receipt, with a way to take it off the entry. */
+function openReceiptViewer(id, { onRemove }) {
+  openSheet({
+    title: 'Receipt',
+    render: () => html`
+      <img class="receipt-full" alt="Receipt photo" data-receipt="${id}">
+      <div class="row-btns">
+        <button class="btn ghost danger-text" type="button" data-act="remove">Remove from entry</button>
+        <button class="btn primary grow" type="button" data-act="close">Done</button>
+      </div>`,
+    after: (el) => el.querySelectorAll('img[data-receipt]').forEach(async (img) => { img.src = await receiptUrl(id); }),
+    on: { remove: (api) => { api.close(); onRemove(); } },
+  });
+}
+
+/** Goal, tax relief and receipt photos: all optional. */
+function extrasBlock(state, d) {
+  const goals = state.goals || [];
+  const savingPick = savingsCategoryIds(state).has(d.categoryId);
+  return html`
+    ${d.type !== 'income' && goals.length ? html`
+      <div class="field"><span>Towards a savings goal${savingPick ? '' : ' (optional)'}</span>${chips('goalId', [{ value: '', label: 'None' }, ...goals.map((g) => ({ value: g.id, label: g.name, color: g.color }))], d.goalId)}</div>
+    ` : ''}
+    ${d.type === 'expense' ? selectField({ name: 'taxRelief', label: 'Tax relief (optional)', value: d.taxRelief, options: [{ value: '', label: 'Not claimable' }, ...Object.entries(TAX_RELIEFS).map(([value, r]) => ({ value, label: r.label }))] }) : ''}
+    <div class="field">
+      <span>Receipts (optional)</span>
+      <div class="receipts">
+        ${d.receipts.map((id) => html`<button type="button" class="receipt-thumb" data-act="view-receipt" data-id="${id}" aria-label="Open receipt"><img alt="" data-receipt="${id}"></button>`)}
+        ${d.receipts.length < 6 ? html`<label class="receipt-add"><input type="file" accept="image/*" name="receiptFile" hidden><span>+ Photo</span></label>` : ''}
+      </div>
+    </div>`;
 }
 
 function renderBody(state, d, today, editing) {
@@ -124,6 +180,7 @@ function renderBody(state, d, today, editing) {
         </div>
       </div>
       ${textField({ name: 'note', label: 'Note', value: d.note, placeholder: d.type === 'expense' ? 'e.g. Nasi lemak, Shopee order' : '' })}
+      ${extrasBlock(state, d)}
       ${formError()}
       <div class="row-btns">
         ${editing ? html`<button class="btn ghost danger-text" type="button" data-act="delete">Delete</button>` : ''}
@@ -136,9 +193,10 @@ function renderBody(state, d, today, editing) {
 export function openTxSheet(ctx, { tx = null, prefill = {} } = {}) {
   const editing = Boolean(tx);
   let draft = syncFirstDue(ctx.state, makeDraft(ctx.state, ctx.today, tx, prefill));
+  if (!tx) draft = savingsMethod(ctx.state, draft, INITIAL);
 
   const set = (api, patch) => {
-    draft = syncFirstDue(ctx.state, { ...draft, ...patch });
+    draft = savingsMethod(ctx.state, syncFirstDue(ctx.state, { ...draft, ...patch }), patch);
     api.rerender();
   };
 
@@ -153,6 +211,9 @@ export function openTxSheet(ctx, { tx = null, prefill = {} } = {}) {
       return set(api, { accountId: value, toAccountId, method: DEFAULT_METHOD[account?.type] ?? '', firstDueTouched: false, count: account?.type === 'paylater' ? draft.count : 1 });
     }
     if (field === 'count') return set(api, { count: Number(value) });
+    if (field === 'categoryId' && savingsCategoryIds(ctx.state).has(value) && !draft.goalId && ctx.state.goals?.length === 1) {
+      return set(api, { categoryId: value, goalId: ctx.state.goals[0].id });
+    }
     if (field === 'date') return set(api, { date: value });
     return set(api, { [field]: value });
   }
@@ -172,6 +233,8 @@ export function openTxSheet(ctx, { tx = null, prefill = {} } = {}) {
       ...(tx || {}),
       type: draft.type, amount, fee, date: draft.date, accountId: draft.accountId, toAccountId: draft.toAccountId,
       categoryId: draft.categoryId, method: draft.method, note: draft.note,
+      receipts: draft.receipts, goalId: draft.type === 'income' ? '' : draft.goalId,
+      taxRelief: draft.type === 'expense' ? draft.taxRelief : '',
       instalments: paylater ? { count: draft.count, firstDue: draft.firstDue, anchorDay } : null,
     };
     if (draft.type === 'income' || byId(ctx.state.accounts, draft.accountId)?.type === 'cash') input.method = '';
@@ -192,13 +255,29 @@ export function openTxSheet(ctx, { tx = null, prefill = {} } = {}) {
   openSheet({
     title: editing ? 'Edit entry' : 'New entry',
     render: () => renderBody(ctx.state, draft, ctx.today, editing),
-    on: { pick: onPick, save, delete: remove },
+    on: {
+      pick: onPick, save, delete: remove,
+      'view-receipt': (api, { id }) => openReceiptViewer(id, {
+        onRemove: () => set(api, { receipts: draft.receipts.filter((r) => r !== id) }),
+      }),
+    },
     after: (el, api) => {
+      el.querySelectorAll('img[data-receipt]').forEach(async (img) => { img.src = await receiptUrl(img.dataset.receipt); });
+      el.querySelector('[name="receiptFile"]')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const id = await addReceipt(file);
+          set(api, { receipts: [...draft.receipts, id] });
+        } catch (err) {
+          showError(api.el, err.message || 'Could not add the photo.');
+        }
+      });
       const form = el.querySelector('form');
       form.addEventListener('submit', (e) => { e.preventDefault(); save(api); });
       form.addEventListener('input', (e) => {
         const { name, value } = e.target;
-        if (!name) return;
+        if (!name || name === 'receiptFile') return;
         if (name === 'date') {
           if (value) set(api, { date: value });
           return;

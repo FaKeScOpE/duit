@@ -1,11 +1,12 @@
 // State transitions. Every function takes the state and returns { state, error }.
 // Nothing here mutates its input: each change builds new arrays and objects.
-import { ACCOUNT_TYPES, FREQUENCIES } from './defaults.js';
+import { ACCOUNT_TYPES, DISPLAY_MODES, FREQUENCIES, REMINDER_REPEATS, TAX_RELIEFS } from './defaults.js';
 import { addDays, addMonths, isDateStr, newId, parseDate } from './money.js';
 import { byId } from './model.js';
 
 const TX_TYPES = ['expense', 'income', 'transfer'];
 const MAX_INSTALMENTS = 60;
+const MAX_RECEIPTS = 6;
 const AUTO_POST_LIMIT = 120; // safety stop for a recurring item left untouched for years
 
 const ok = (state, extra = {}) => ({ state, error: null, ...extra });
@@ -34,6 +35,7 @@ export function validateTransaction(state, t) {
   }
   const category = byId(state.categories, t.categoryId);
   if (!category || category.kind !== t.type) return 'Choose a category.';
+  if (t.taxRelief && (t.type !== 'expense' || !TAX_RELIEFS[t.taxRelief])) return 'Tax relief only applies to money out.';
   if (t.instalments) {
     if (t.type !== 'expense' || account.type !== 'paylater') return 'Instalments only apply to pay later purchases.';
     const { count, firstDue } = t.instalments;
@@ -58,6 +60,10 @@ function normaliseTransaction(input) {
     createdAt: input.createdAt || nowStamp(),
   };
   if (input.recurringId) t.recurringId = input.recurringId;
+  if (input.goalId && input.type !== 'income') t.goalId = String(input.goalId);
+  if (input.taxRelief && input.type === 'expense' && TAX_RELIEFS[input.taxRelief]) t.taxRelief = input.taxRelief;
+  const receipts = Array.isArray(input.receipts) ? input.receipts.filter((r) => typeof r === 'string' && r).slice(0, MAX_RECEIPTS) : [];
+  if (receipts.length) t.receipts = receipts;
   if (input.instalments && input.type === 'expense') {
     t.instalments = { count: input.instalments.count, firstDue: input.instalments.firstDue };
     const anchor = input.instalments.anchorDay;
@@ -68,6 +74,7 @@ function normaliseTransaction(input) {
 
 export function saveTransaction(state, input) {
   const t = normaliseTransaction(input);
+  if (t.goalId && !byId(state.goals || [], t.goalId)) delete t.goalId;
   const error = validateTransaction(state, t);
   if (error) return fail(state, error);
   return ok({ ...state, transactions: replaceOrAdd(state.transactions, t) }, { id: t.id });
@@ -89,8 +96,12 @@ export function saveAccount(state, input) {
   if (!Number.isInteger(dueDay) || dueDay < 0 || dueDay > 31) return fail(state, 'Due day must be 1 to 31.');
   const limit = liability ? input.limit || 0 : 0;
   if (!isSen(limit)) return fail(state, 'Enter a valid limit.');
+  const display = liability ? (DISPLAY_MODES[input.display] ? input.display : 'owed') : '';
+  if (display === 'available' && !limit) return fail(state, 'Enter the spending limit so the app can show what is left.');
+  const openingDue = input.type === 'paylater' ? input.openingDue || '' : '';
+  if (openingDue && !isDateStr(openingDue)) return fail(state, 'Pick a valid date for the current bill.');
   const existing = byId(state.accounts, input.id);
-  const account = { ...existing, id: input.id || newId(), name, type: input.type, color: input.color || '#868e96', opening: input.opening, limit, dueDay, archived: Boolean(input.archived) };
+  const account = { ...existing, id: input.id || newId(), name, type: input.type, color: input.color || '#868e96', opening: input.opening, limit, dueDay, display, openingDue, archived: Boolean(input.archived) };
   return ok({ ...state, accounts: replaceOrAdd(state.accounts, account) }, { id: account.id });
 }
 
@@ -167,6 +178,8 @@ export function saveRecurring(state, input) {
     anchorDay: existing && existing.nextDate === input.nextDate ? existing.anchorDay : parseDate(input.nextDate).getDate(),
     autoPost: Boolean(input.autoPost),
     active: input.active !== false,
+    goalId: input.type !== 'income' && byId(state.goals || [], input.goalId) ? input.goalId : '',
+    taxRelief: input.type === 'expense' && TAX_RELIEFS[input.taxRelief] ? input.taxRelief : '',
   };
   return ok({ ...state, recurring: replaceOrAdd(state.recurring, r) }, { id: r.id });
 }
@@ -182,7 +195,7 @@ export function postRecurring(state, id, overrides = {}) {
   const saved = saveTransaction(state, {
     type: r.type, amount: overrides.amount ?? r.amount, accountId: overrides.accountId ?? r.accountId,
     toAccountId: r.toAccountId, categoryId: r.categoryId, method: r.method, note: r.name,
-    date: overrides.date ?? r.nextDate, recurringId: r.id,
+    date: overrides.date ?? r.nextDate, recurringId: r.id, goalId: r.goalId, taxRelief: r.taxRelief,
   });
   if (saved.error) return saved;
   const next = { ...r, nextDate: nextOccurrence(r) };
@@ -221,7 +234,11 @@ export function saveGoal(state, input) {
   if (!isPositiveSen(input.target)) return fail(state, 'Enter a target above RM 0.');
   if (input.targetDate && !isDateStr(input.targetDate)) return fail(state, 'Pick a valid target date.');
   const existing = byId(state.goals, input.id);
-  const goal = { id: input.id || newId(), name, target: input.target, targetDate: input.targetDate || '', color: input.color || '#1240e0', entries: existing?.entries || [] };
+  if (input.monthly != null && !isSen(input.monthly)) return fail(state, 'The monthly amount must be RM 0 or more.');
+  const goal = {
+    id: input.id || newId(), name, target: input.target, targetDate: input.targetDate || '', color: input.color || '#1240e0',
+    monthly: input.monthly || 0, keptWith: cleanText(input.keptWith, 60), entries: existing?.entries || [],
+  };
   return ok({ ...state, goals: replaceOrAdd(state.goals, goal) }, { id: goal.id });
 }
 
@@ -285,4 +302,36 @@ export function updateSettings(state, patch) {
   const day = Number(settings.periodStartDay);
   if (!Number.isInteger(day) || day < 1 || day > 28) return fail(state, 'Month start must be day 1 to 28.');
   return ok({ ...state, settings });
+}
+
+// ---------- reminders (dates that are not payments) ----------
+
+export function saveReminder(state, input) {
+  const name = cleanText(input.name, 60);
+  if (!name) return fail(state, 'Give the reminder a name.');
+  if (!isDateStr(input.date)) return fail(state, 'Pick the date.');
+  if (!REMINDER_REPEATS[input.repeat]) return fail(state, 'Choose how often it repeats.');
+  const lead = Number(input.lead);
+  if (!Number.isInteger(lead) || lead < 0 || lead > 365) return fail(state, 'Remind me between 0 and 365 days before.');
+  const existing = byId(state.reminders || [], input.id);
+  const r = {
+    id: input.id || newId(), name, date: input.date, repeat: input.repeat, lead,
+    note: cleanText(input.note, 200), done: false,
+    anchorDay: existing && existing.date === input.date ? existing.anchorDay : parseDate(input.date).getDate(),
+  };
+  return ok({ ...state, reminders: replaceOrAdd(state.reminders || [], r) }, { id: r.id });
+}
+
+export function deleteReminder(state, id) {
+  return ok({ ...state, reminders: without(state.reminders || [], id) });
+}
+
+/** Tick a reminder off: a repeating one moves to its next date, a one-off is marked done. */
+export function completeReminder(state, id) {
+  const r = byId(state.reminders || [], id);
+  if (!r) return fail(state, 'That reminder no longer exists.');
+  const next = r.repeat === 'yearly' ? { ...r, date: addMonths(r.date, 12, r.anchorDay) }
+    : r.repeat === 'monthly' ? { ...r, date: addMonths(r.date, 1, r.anchorDay) }
+      : { ...r, done: true };
+  return ok({ ...state, reminders: replaceOrAdd(state.reminders, next) });
 }

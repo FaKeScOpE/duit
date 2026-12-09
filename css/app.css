@@ -79,6 +79,8 @@ svg { display: block; }
 
 /* ---------- figures ---------- */
 .amt { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.amt-stack { display: grid; justify-items: end; flex: none; }
+.amt-stack small { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .pos { color: var(--pos); }
 .neg { color: var(--neg); }
 .late { color: var(--warn); font-weight: 600; }
@@ -225,7 +227,7 @@ button.row:hover { background: var(--surface); }
 .btn.grow { flex: 1; }
 .btn-pair { display: flex; gap: 6px; }
 .row-btns { display: flex; gap: 8px; margin-top: 6px; }
-.row-btns.wrap { flex-wrap: wrap; }
+.row-btns.multi { flex-wrap: wrap; }
 .link { border: 0; background: none; color: var(--accent); font-weight: 600; cursor: pointer; padding: 6px 0; min-height: 32px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -341,3 +343,11 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 45%); }
   .two, .filters { grid-template-columns: 1fr; }
   .bar-row { grid-template-columns: minmax(5em, 7em) 1fr auto; }
 }
+
+/* receipts */
+.receipts { display: flex; flex-wrap: wrap; gap: 8px; }
+.receipt-thumb, .receipt-add { width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--card-2, var(--bg)); padding: 0; display: grid; place-items: center; cursor: pointer; }
+.receipt-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.receipt-add span { font-size: 13px; color: var(--accent); font-weight: 600; }
+.receipt-full { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 12px; background: #000; margin-bottom: 12px; }
+.receipt-mark { display: inline-flex; vertical-align: -2px; margin-left: 4px; color: var(--muted); }

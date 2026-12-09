@@ -1,8 +1,8 @@
 // Account detail and the add / edit account form.
 import { html, openSheet, readFields, showError, confirmSheet } from '../ui/dom.js';
-import { ACCOUNT_TYPES, PALETTE } from '../defaults.js';
+import { ACCOUNT_TYPES, DISPLAY_MODES, PALETTE } from '../defaults.js';
 import { dueLabel, formatDate, formatRM, parseAmount, senToInput } from '../money.js';
-import { accountInfo, balances, byId, isLiability, newestFirst, paylaterSchedule } from '../model.js';
+import { accountFigure, accountInfo, accountUsage, balances, byId, isLiability, newestFirst, openingForCurrent, paylaterSchedule } from '../model.js';
 import { removeAccount, saveAccount } from '../actions.js';
 import * as store from '../store.js';
 import { badge, chips, formError, moneyField, selectField, textField, txRow } from './common.js';
@@ -22,7 +22,20 @@ function scheduleList(ctx, account) {
     </div>`)}</div>`;
 }
 
-/** Account overview: balance, what is owed and its latest entries. */
+/** Owed, available, used and limit side by side, so every figure stays visible whichever is the headline. */
+function liabilityFacts(ctx, account, info) {
+  const period = ctx.currentPeriod();
+  const used = accountUsage(ctx.state, account.id, period);
+  return html`
+    <dl class="totals">
+      <div><dt>Owed now</dt><dd>${formatRM(info.owed)}</dd></div>
+      ${account.limit ? html`<div><dt>Available</dt><dd class="${info.available < 0 ? 'neg' : ''}">${formatRM(info.available)}</dd></div>` : ''}
+      <div><dt>Used in ${period.short}</dt><dd>${formatRM(used)}</dd></div>
+      ${account.limit ? html`<div><dt>Limit</dt><dd>${formatRM(account.limit)}</dd></div>` : ''}
+    </dl>`;
+}
+
+/** Account overview: its main figure, the others, and its latest entries. */
 export function openAccountSheet(ctx, account) {
   if (!account) return;
   openSheet({
@@ -31,17 +44,18 @@ export function openAccountSheet(ctx, account) {
       const live = byId(ctx.state.accounts, account.id) || account;
       const info = accountInfo(live, balances(ctx.state).get(live.id) || 0);
       const liability = isLiability(live);
+      const fig = accountFigure(live, info, accountUsage(ctx.state, live.id, ctx.currentPeriod()));
       const txs = ctx.state.transactions.filter((t) => t.accountId === live.id || t.toAccountId === live.id).sort(newestFirst).slice(0, DETAIL_TX_COUNT);
       return html`
         <div class="acct-head">
           ${badge(live.name, live.color, 'lg')}
           <div>
-            <p class="label">${liability ? 'You owe' : 'Balance'} · ${ACCOUNT_TYPES[live.type].label}</p>
-            <p class="big">${formatRM(liability ? info.owed : info.balance)}</p>
-            ${liability && live.limit ? html`<p class="sub">${formatRM(info.available)} of ${formatRM(live.limit)} limit available</p>` : ''}
+            <p class="label">${liability ? fig.caption.charAt(0).toUpperCase() + fig.caption.slice(1) : 'Balance'} · ${ACCOUNT_TYPES[live.type].label}</p>
+            <p class="big">${formatRM(fig.amount)}</p>
           </div>
         </div>
-        <div class="row-btns">
+        ${liability ? liabilityFacts(ctx, live, info) : ''}
+        <div class="row-btns multi">
           <button class="btn" type="button" data-act="add">Add entry</button>
           ${liability ? html`<button class="btn primary" type="button" data-act="pay">Make a payment</button>` : html`<button class="btn" type="button" data-act="move">Move money</button>`}
           <button class="btn ghost" type="button" data-act="edit">Edit</button>
@@ -64,47 +78,109 @@ export function openAccountSheet(ctx, account) {
   });
 }
 
+// ---------- add / edit ----------
+
+/** The value shown in the "right now" field for a given mode. */
+function nowValue(account, info, mode) {
+  if (!account) return '';
+  const v = !isLiability(account) ? info.balance : mode === 'available' ? info.available : info.owed;
+  return v ? senToInput(v) : '';
+}
+
+function initialDraft(ctx, account) {
+  if (!account) {
+    return { name: '', type: 'bank', color: PALETTE[0], limitText: '', dueDay: '0', display: 'owed', openingDue: '', startMode: 'owed', nowText: '', nowTouched: false };
+  }
+  const info = accountInfo(account, balances(ctx.state).get(account.id) || 0);
+  const startMode = account.display === 'available' && account.limit ? 'available' : 'owed';
+  return {
+    name: account.name, type: account.type, color: account.color,
+    limitText: account.limit ? senToInput(account.limit) : '',
+    dueDay: String(account.dueDay || 0),
+    display: account.display || 'owed',
+    openingDue: account.openingDue || '',
+    startMode,
+    nowText: nowValue(account, info, startMode),
+    nowTouched: false,
+  };
+}
+
+function renderForm(account, d) {
+  const liability = ACCOUNT_TYPES[d.type].liability;
+  const nowLabel = !liability ? 'Balance right now' : d.startMode === 'available' ? 'Available to spend right now' : 'Amount owed right now';
+  return html`
+    <form class="form" novalidate>
+      ${textField({ name: 'name', label: 'Name', value: d.name, placeholder: 'e.g. CIMB, GrabPay, Boost' })}
+      <div class="field"><span>Type</span>${chips('type', Object.entries(ACCOUNT_TYPES).map(([value, t]) => ({ value, label: t.label })), d.type)}</div>
+      ${liability ? html`
+        ${moneyField({ name: 'limitText', label: 'Credit or spending limit', value: d.limitText, hint: 'When your limit goes up, change it here. What you owe stays the same.' })}
+        <div class="field"><span>Show on Home as</span>${chips('display', Object.entries(DISPLAY_MODES).map(([value, label]) => ({ value, label })), d.display)}</div>
+        <div class="field"><span>Enter right now as</span>${chips('startMode', [{ value: 'owed', label: 'What I owe' }, { value: 'available', label: 'What is available' }], d.startMode)}</div>
+      ` : ''}
+      ${moneyField({ name: 'nowText', label: nowLabel, value: d.nowText, hint: account ? 'Entries you already recorded are kept. Only the starting point moves to match.' : 'Entries you add later update this automatically.' })}
+      ${liability ? html`
+        <div class="two">
+          ${selectField({ name: 'dueDay', label: 'Payment due day', value: d.dueDay, options: [{ value: '0', label: 'Not set' }, ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: `Day ${i + 1}` }))] })}
+          ${d.type === 'paylater' ? textField({ name: 'openingDue', label: 'Current bill due on', type: 'date', value: d.openingDue }) : ''}
+        </div>
+        ${d.type === 'paylater' ? html`<p class="hint">"Current bill" is for what you owe right now. New purchases get their own dates when you add them.</p>` : ''}
+      ` : ''}
+      <div class="field"><span>Colour</span><div class="swatches">${PALETTE.map((c) => html`<button type="button" class="swatch${c === d.color ? ' on' : ''}" style="--c:${c}" data-act="pick" data-field="color" data-value="${c}" aria-label="Colour ${c}"></button>`)}</div></div>
+      ${formError()}
+      <div class="row-btns">
+        ${account && !account.archived ? html`<button class="btn ghost danger-text" type="button" data-act="remove">Remove</button>` : ''}
+        ${account?.archived ? html`<button class="btn ghost" type="button" data-act="restore">Restore</button>` : ''}
+        <button class="btn primary grow" type="button" data-act="save">Save</button>
+      </div>
+    </form>`;
+}
+
+/** Work out the starting balance from the "right now" field. Returns { opening } or { error }. */
+function openingFrom(ctx, account, d, limit) {
+  const liability = ACCOUNT_TYPES[d.type].liability;
+  if (account && !d.nowTouched && account.type === d.type) return { opening: account.opening || 0 };
+  const now = d.nowText ? parseAmount(d.nowText) : 0;
+  if (now == null) return { error: 'Check the amount: use numbers like 1500 or 1500.00' };
+  let target = now;
+  if (liability && d.startMode === 'available') {
+    if (!limit) return { error: 'Enter the limit first, so the app can work out what you owe.' };
+    if (now > limit) return { error: 'Available can not be more than the limit.' };
+    target = -(limit - now);
+  } else if (liability) target = -now;
+  return { opening: account ? openingForCurrent(ctx.state, account, target) : target };
+}
+
 /** Add a new account (account = null) or edit one. */
 export function openAccountForm(ctx, account = null) {
-  let draft = account
-    ? { ...account, openingText: senToInput(Math.abs(account.opening)), limitText: account.limit ? senToInput(account.limit) : '' }
-    : { name: '', type: 'bank', color: PALETTE[0], openingText: '', limitText: '', dueDay: 0 };
+  let d = initialDraft(ctx, account);
+  const sync = (el, patch = {}) => { d = { ...d, ...readFields(el), ...patch }; };
 
   openSheet({
     title: account ? 'Edit account' : 'New account',
-    render: () => {
-      const liability = ACCOUNT_TYPES[draft.type].liability;
-      return html`
-        <form class="form" novalidate>
-          ${textField({ name: 'name', label: 'Name', value: draft.name, placeholder: 'e.g. CIMB, GrabPay, Boost' })}
-          <div class="field"><span>Type</span>${chips('type', Object.entries(ACCOUNT_TYPES).map(([value, t]) => ({ value, label: t.label })), draft.type)}</div>
-          <div class="field"><span>Colour</span><div class="swatches">${PALETTE.map((c) => html`<button type="button" class="swatch${c === draft.color ? ' on' : ''}" style="--c:${c}" data-act="pick" data-field="color" data-value="${c}" aria-label="Colour ${c}"></button>`)}</div></div>
-          ${moneyField({ name: 'openingText', label: liability ? 'Amount owed before you started tracking' : 'Balance before you started tracking', value: draft.openingText, hint: 'Entries you add later adjust this automatically.' })}
-          ${liability ? html`
-            <div class="two">
-              ${moneyField({ name: 'limitText', label: 'Credit or spending limit', value: draft.limitText })}
-              ${selectField({ name: 'dueDay', label: 'Payment due day', value: String(draft.dueDay || 0), options: [{ value: '0', label: 'Not set' }, ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: `Day ${i + 1}` }))] })}
-            </div>` : ''}
-          ${formError()}
-          <div class="row-btns">
-            ${account && !account.archived ? html`<button class="btn ghost danger-text" type="button" data-act="remove">Remove</button>` : ''}
-            ${account?.archived ? html`<button class="btn ghost" type="button" data-act="restore">Restore</button>` : ''}
-            <button class="btn primary grow" type="button" data-act="save">Save</button>
-          </div>
-        </form>`;
-    },
+    render: () => renderForm(account, d),
     after: (el) => {
-      el.querySelector('form').addEventListener('input', () => { draft = { ...draft, ...readFields(el) }; });
+      el.querySelector('form').addEventListener('input', (e) => sync(el, e.target.name === 'nowText' ? { nowTouched: true } : {}));
     },
     on: {
-      pick: (api, { field, value }) => { draft = { ...draft, ...readFields(api.el), [field]: value }; api.rerender(); },
+      pick: (api, { field, value }) => {
+        sync(api.el, { [field]: value });
+        if (field === 'startMode' && account) {
+          const info = accountInfo(account, balances(ctx.state).get(account.id) || 0);
+          d = { ...d, nowText: nowValue({ ...account, type: d.type }, info, value), nowTouched: false };
+        }
+        if (field === 'display' && value === 'available' && !d.nowTouched) d = { ...d, startMode: 'available', nowText: account ? nowValue(account, accountInfo(account, balances(ctx.state).get(account.id) || 0), 'available') : d.nowText };
+        api.rerender();
+      },
       save: (api) => {
-        draft = { ...draft, ...readFields(api.el) };
-        const opening = draft.openingText ? parseAmount(draft.openingText) : 0;
-        const limit = draft.limitText ? parseAmount(draft.limitText) : 0;
-        if (opening == null || limit == null) return showError(api.el, 'Check the amounts: use numbers like 1500 or 1500.00');
-        const liability = ACCOUNT_TYPES[draft.type].liability;
-        const error = store.apply(saveAccount(ctx.state, { ...account, name: draft.name, type: draft.type, color: draft.color, opening: liability ? -opening : opening, limit, dueDay: Number(draft.dueDay) || 0, archived: account?.archived }));
+        sync(api.el);
+        const limit = d.limitText ? parseAmount(d.limitText) : 0;
+        if (limit == null) return showError(api.el, 'Check the limit: use numbers like 2820');
+        const start = openingFrom(ctx, account, d, limit);
+        if (start.error) return showError(api.el, start.error);
+        const error = store.apply(saveAccount(ctx.state, {
+          ...account, name: d.name, type: d.type, color: d.color, opening: start.opening, limit,
+          dueDay: Number(d.dueDay) || 0, display: d.display, openingDue: d.openingDue, archived: account?.archived,
+        }));
         if (error) return showError(api.el, error);
         api.close();
         ctx.notify(account ? 'Account updated' : 'Account added');

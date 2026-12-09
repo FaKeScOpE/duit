@@ -40,6 +40,33 @@ export function accountInfo(account, balance) {
   };
 }
 
+/**
+ * Money that went out of an account in a period: purchases, fees, and payments made from it
+ * (paying Atome with UOB counts as UOB use). Money coming in never lowers it.
+ */
+export function accountUsage(state, accountId, period) {
+  let used = 0;
+  for (const t of state.transactions) {
+    if (t.accountId !== accountId || t.date < period.start || t.date > period.end) continue;
+    used += t.type === 'income' ? t.fee || 0 : txTotal(t);
+  }
+  return used;
+}
+
+/** The starting balance that makes the account show `target` today, given every entry recorded so far. */
+export function openingForCurrent(state, account, target) {
+  const current = balances(state).get(account.id) ?? (account.opening || 0);
+  return target - (current - (account.opening || 0));
+}
+
+/** The main figure for an account, following its chosen display. */
+export function accountFigure(account, info, used) {
+  if (!isLiability(account)) return { amount: info.balance, caption: '' };
+  if (account.display === 'available' && account.limit) return { amount: info.available, caption: 'available' };
+  if (account.display === 'used') return { amount: used, caption: 'used this month' };
+  return { amount: info.owed, caption: 'owed' };
+}
+
 export function netWorth(state, upTo = null) {
   const bal = balances(state, upTo);
   let assets = 0;
@@ -61,7 +88,14 @@ function sumInto(map, key, value) {
 const sortedEntries = (map) => [...map.entries()].map(([id, amount]) => ({ id, amount })).sort((a, b) => b.amount - a.amount);
 
 /** Income, spending and breakdowns for a period. Transfers are not spending; fees are. */
+/** Category ids whose money out is saving, not spending (e.g. money sent to a joint trip fund). */
+export function savingsCategoryIds(state) {
+  return new Set(state.categories.filter((c) => c.savings).map((c) => c.id));
+}
+
 export function periodSummary(state, period) {
+  const savingIds = savingsCategoryIds(state);
+  let saved = 0;
   const byCategory = new Map();
   const incomeByCategory = new Map();
   const byAccount = new Map();
@@ -82,6 +116,8 @@ export function periodSummary(state, period) {
     if (t.type === 'income') {
       income += t.amount;
       sumInto(incomeByCategory, t.categoryId, t.amount);
+    } else if (t.type === 'expense' && savingIds.has(t.categoryId)) {
+      saved += t.amount;
     } else if (t.type === 'expense') {
       expense += t.amount;
       sumInto(byCategory, t.categoryId, t.amount);
@@ -90,10 +126,11 @@ export function periodSummary(state, period) {
       if (!largest || t.amount > largest.amount) largest = t;
     }
   }
-  const net = income - expense;
+  const net = income - expense - saved;
   return {
     income,
     expense,
+    saved,
     net,
     savingsRate: income > 0 ? Math.round((net / income) * 100) : null,
     byCategory: sortedEntries(byCategory),
@@ -109,9 +146,10 @@ export function periodSummary(state, period) {
 export function cumulativeSpend(state, period) {
   const days = periodDays(period);
   const daily = new Array(days).fill(0);
+  const savingIds = savingsCategoryIds(state);
   for (const t of state.transactions) {
     if (!inRange(t, period.start, period.end)) continue;
-    const spend = (t.type === 'expense' ? t.amount : 0) + (t.fee || 0);
+    const spend = (t.type === 'expense' && !savingIds.has(t.categoryId) ? t.amount : 0) + (t.fee || 0);
     if (spend) daily[daysBetween(period.start, t.date)] += spend;
   }
   let run = 0;
@@ -174,7 +212,8 @@ export function splitInstalments(total, count) {
 export function paylaterSchedule(state, account, today) {
   const rows = [];
   if ((account.opening || 0) < 0) {
-    rows.push({ due: account.dueDay ? nextDueDay(account, today) : today, amount: -account.opening, label: 'Starting balance', txId: null, n: 1, of: 1 });
+    const due = account.openingDue || (account.dueDay ? nextDueDay(account, today) : today);
+    rows.push({ due, amount: -account.opening, label: 'Current bill', txId: null, n: 1, of: 1 });
   }
   let repaid = 0;
   for (const t of state.transactions) {
@@ -224,9 +263,10 @@ export function upcoming(state, today, horizon = 14) {
       const groups = new Map();
       for (const r of paylaterSchedule(state, a, today)) {
         if (r.done || r.due > until) continue;
-        const g = groups.get(r.due) || { kind: 'paylater', accountId: a.id, date: r.due, amount: 0, count: 0 };
+        const g = groups.get(r.due) || { kind: 'paylater', accountId: a.id, date: r.due, amount: 0, count: 0, label: '' };
         g.amount += r.remaining;
         g.count += 1;
+        g.label = g.count === 1 ? r.label || '' : '';
         groups.set(r.due, g);
       }
       items.push(...groups.values());
@@ -239,6 +279,10 @@ export function upcoming(state, today, horizon = 14) {
   for (const r of state.recurring) {
     if (r.active && r.nextDate <= until) items.push({ kind: 'recurring', id: r.id, date: r.nextDate, amount: r.amount, count: 1 });
   }
+  for (const r of state.reminders || []) {
+    if (r.done) continue;
+    if (addDays(r.date, -r.lead) <= today) items.push({ kind: 'reminder', id: r.id, date: r.date, amount: 0, count: 1 });
+  }
   for (const d of state.debts) {
     const s = debtStatus(d);
     if (!s.settled && d.dueDate && d.dueDate <= until) items.push({ kind: 'debt', id: d.id, date: d.dueDate, amount: s.remaining, count: 1 });
@@ -248,16 +292,44 @@ export function upcoming(state, today, horizon = 14) {
 
 // ---------- goals and debts ----------
 
-export function goalStatus(goal, today) {
-  const saved = goal.entries.reduce((s, e) => s + e.amount, 0);
+/** Money put towards a goal: manual entries plus any entry tagged with it (e.g. the monthly transfer to your wife). */
+export function goalSaved(state, goal) {
+  const manual = goal.entries.reduce((s, e) => s + e.amount, 0);
+  // Only money put aside counts: a savings-category entry or a transfer. A normal purchase tagged
+  // with a goal (e.g. a flight paid from the trip) is spending, so it must not also count as saved.
+  const savingIds = state ? savingsCategoryIds(state) : new Set();
+  const linked = state ? state.transactions
+    .filter((t) => t.goalId === goal.id && (t.type === 'transfer' || savingIds.has(t.categoryId)))
+    .reduce((s, t) => s + t.amount, 0) : 0;
+  return { manual, linked, total: manual + linked };
+}
+
+export function goalStatus(goal, today, state = null) {
+  const saved = goalSaved(state, goal).total;
   const left = Math.max(0, goal.target - saved);
   const pct = goal.target ? Math.min(100, Math.round((saved / goal.target) * 100)) : 0;
-  let perMonth = null;
+  let perMonth = 0;
+  let months = 0;
   if (goal.targetDate && left > 0 && goal.targetDate > today) {
-    const months = Math.max(1, Math.ceil(daysBetween(today, goal.targetDate) / 30.44));
+    months = Math.max(1, Math.ceil(daysBetween(today, goal.targetDate) / 30.44));
     perMonth = Math.ceil(left / months);
   }
-  return { saved, left, pct, perMonth, reached: saved >= goal.target && goal.target > 0 };
+  // With a monthly plan: will the plan get there by the date?
+  const projected = goal.monthly && months ? saved + goal.monthly * months : null;
+  const shortBy = projected != null && projected < goal.target ? goal.target - projected : 0;
+  return { saved, left, pct, perMonth, months, projected, shortBy, reached: saved >= goal.target && goal.target > 0 };
+}
+
+/** Totals per tax relief type for one calendar year, with the usual cap. */
+export function taxReliefTotals(state, year, reliefs) {
+  const totals = new Map();
+  for (const t of state.transactions) {
+    if (!t.taxRelief || t.type !== 'expense' || !t.date.startsWith(`${year}-`)) continue;
+    const cur = totals.get(t.taxRelief) || { amount: 0, count: 0, withReceipt: 0 };
+    totals.set(t.taxRelief, { amount: cur.amount + t.amount, count: cur.count + 1, withReceipt: cur.withReceipt + (t.receipts?.length ? 1 : 0) });
+  }
+  return [...totals.entries()].map(([key, v]) => ({ key, ...v, cap: reliefs[key]?.cap || 0, label: reliefs[key]?.label || key }))
+    .sort((a, b) => b.amount - a.amount);
 }
 
 export function debtStatus(debt) {

@@ -3,12 +3,13 @@ import { html } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { spendCurve } from '../ui/charts.js';
 import { addDays, daysBetween, dueLabel, formatDate, formatRM, periodDays, shiftPeriod } from '../money.js';
-import { accountInfo, balances, budgetStatus, byId, cumulativeSpend, isLiability, netWorth, newestFirst, periodSummary, upcoming } from '../model.js';
+import { accountFigure, accountInfo, accountUsage, balances, budgetStatus, byId, cumulativeSpend, isLiability, netWorth, newestFirst, periodSummary, upcoming } from '../model.js';
 import { postRecurring } from '../actions.js';
 import { FREQUENCIES } from '../defaults.js';
 import { badge, emptyState, meter, txRow, accountName } from './common.js';
 import { exportBackup, openOpeningSheet } from './settings.js';
 import { openAccountSheet } from './accounts.js';
+import { markDone } from './reminders.js';
 
 const BACKUP_NUDGE_DAYS = 30;
 const RECENT_COUNT = 6;
@@ -32,7 +33,8 @@ function hero(ctx, period, summary, isCurrent) {
         </div>
         <dl class="mini-figs">
           <div><dt>Money in</dt><dd class="pos">${formatRM(summary.income)}</dd></div>
-          <div><dt>${summary.net >= 0 ? 'Kept' : 'Overspent'}</dt><dd class="${summary.net < 0 ? 'neg' : ''}">${formatRM(Math.abs(summary.net))}</dd></div>
+          ${summary.saved ? html`<div><dt>Saved</dt><dd class="pos">${formatRM(summary.saved)}</dd></div>` : ''}
+          <div><dt>${summary.net >= 0 ? 'Kept' : summary.saved ? 'More out than in' : 'Overspent'}</dt><dd class="${summary.net < 0 ? 'neg' : ''}">${formatRM(Math.abs(summary.net))}</dd></div>
         </dl>
       </div>
       <div class="fig curve" id="home-curve"></div>
@@ -52,6 +54,15 @@ function dueRow(ctx, item) {
         <span class="row-end"><span class="amt ${r.type === 'income' ? 'pos' : ''}">${formatRM(r.amount)}</span><button class="btn small" type="button" data-act="post" data-id="${r.id}">Record</button></span>
       </div>`;
   }
+  if (item.kind === 'reminder') {
+    const r = byId(ctx.state.reminders, item.id);
+    return html`
+      <div class="row static">
+        ${badge(r.name, '#0b7285')}
+        <span class="row-main"><span class="row-title">${r.name}</span><span class="row-sub">${when} · ${formatDate(r.date, { year: true })}${r.note ? ` · ${r.note}` : ''}</span></span>
+        <span class="row-end"><button class="btn small" type="button" data-act="reminder-done" data-id="${r.id}">Done</button></span>
+      </div>`;
+  }
   if (item.kind === 'debt') {
     const d = byId(ctx.state.debts, item.id);
     return html`
@@ -62,7 +73,7 @@ function dueRow(ctx, item) {
       </div>`;
   }
   const a = byId(ctx.state.accounts, item.accountId);
-  const what = item.kind === 'card' ? 'Card bill, full balance' : item.count > 1 ? `${item.count} instalments` : 'Instalment';
+  const what = item.kind === 'card' ? 'Card bill, full balance' : item.count > 1 ? `${item.count} instalments` : item.label === 'Current bill' ? 'Current bill' : 'Instalment';
   return html`
     <div class="row static">
       ${badge(a.name, a.color)}
@@ -77,23 +88,29 @@ function accountsBlock(ctx) {
   const have = visible.filter((a) => !isLiability(a));
   const owe = visible.filter(isLiability);
   const nw = netWorth(ctx.state);
+  const period = ctx.currentPeriod();
   const row = (a) => {
     const info = accountInfo(a, bal.get(a.id) || 0);
-    const sub = isLiability(a)
-      ? (a.limit ? `${formatRM(info.available)} free` : 'No limit set') + (a.dueDay ? ` · due ${ordinal(a.dueDay)}` : '')
-      : '';
+    const fig = accountFigure(a, info, accountUsage(ctx.state, a.id, period));
+    const due = a.dueDay ? `due ${ordinal(a.dueDay)}` : '';
+    // The sub line gives the figures the headline does not, so nothing important is hidden.
+    const subParts = !isLiability(a) ? []
+      : a.display === 'available' && a.limit ? [`owe ${formatRM(info.owed)}`, due]
+        : a.display === 'used' ? [a.limit ? `${formatRM(info.available)} free` : '', due]
+          : [a.limit ? `${formatRM(info.available)} free` : '', due];
+    const sub = subParts.filter(Boolean).join(' · ');
     return html`
       <button class="row" type="button" data-act="account" data-id="${a.id}">
         ${badge(a.name, a.color)}
         <span class="row-main"><span class="row-title">${a.name}</span>${sub ? html`<span class="row-sub">${sub}</span>` : ''}${isLiability(a) && a.limit ? meter(info.usedPct, info.usedPct >= 90 ? 'over' : info.usedPct >= 70 ? 'warn' : 'ok') : ''}</span>
-        <span class="amt ${!isLiability(a) && info.balance < 0 ? 'neg' : ''}">${formatRM(isLiability(a) ? info.owed : info.balance)}</span>
+        <span class="amt-stack"><span class="amt ${fig.amount < 0 ? 'neg' : ''}">${formatRM(fig.amount)}</span>${fig.caption ? html`<small>${fig.caption}</small>` : ''}</span>
       </button>`;
   };
   return html`
     <section class="card">
       <div class="card-head"><h2>You have</h2><span class="amt strong">${formatRM(nw.assets)}</span></div>
       <div class="rows">${have.map(row)}</div>
-      <div class="card-head sep"><h2>You owe</h2><span class="amt strong">${formatRM(nw.liabilities)}</span></div>
+      <div class="card-head sep"><h2>Cards and pay later</h2><span class="amt strong">${formatRM(nw.liabilities)} <span class="muted">owed</span></span></div>
       <div class="rows">${owe.map(row)}</div>
       <div class="total-line"><span>Net worth</span><span class="amt strong ${nw.net < 0 ? 'neg' : ''}">${formatRM(nw.net)}</span></div>
     </section>`;
@@ -180,6 +197,7 @@ export const on = {
   backup: (ctx) => exportBackup(ctx),
   account: (ctx, { id }) => openAccountSheet(ctx, byId(ctx.state.accounts, id)),
   pay: (ctx, { account, amount }) => ctx.openTx({ type: 'transfer', toAccountId: account, amount: Number(amount), note: `${accountName(ctx.state, account)} payment` }),
+  'reminder-done': (ctx, { id }) => markDone(ctx, id),
   post: (ctx, { id }) => {
     const r = byId(ctx.state.recurring, id);
     ctx.commitWithUndo(postRecurring(ctx.state, id), `Recorded ${r?.name || 'bill'}`);

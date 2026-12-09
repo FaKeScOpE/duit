@@ -1,7 +1,7 @@
 // Credit cards and pay later: what you owe, what is due next, and each purchase's instalments.
 import { html } from '../ui/dom.js';
 import { dueLabel, formatDate, formatRM } from '../money.js';
-import { accountInfo, balances, byId, nextDueDay, paylaterSchedule, purchaseProgress } from '../model.js';
+import { accountFigure, accountInfo, accountUsage, balances, byId, nextDueDay, paylaterSchedule, purchaseProgress } from '../model.js';
 import { badge, meter, emptyState } from './common.js';
 import { openAccountForm } from './accounts.js';
 
@@ -12,6 +12,16 @@ function limitLine(account, info) {
     <p class="sub">${formatRM(info.available)} of ${formatRM(account.limit)} available · ${info.usedPct}% used</p>`;
 }
 
+/** Card title with the account's chosen main figure on the right. */
+function cardHead(ctx, account, info) {
+  const fig = accountFigure(account, info, accountUsage(ctx.state, account.id, ctx.currentPeriod()));
+  return html`
+    <div class="card-head">
+      <h2 class="with-badge">${badge(account.name, account.color)}${account.name}</h2>
+      <span class="amt-stack"><span class="amt strong">${formatRM(fig.amount)}</span><small>${fig.caption}${fig.caption === 'owed' ? '' : ` · owe ${formatRM(info.owed)}`}</small></span>
+    </div>`;
+}
+
 function paylaterCard(ctx, account, info) {
   const schedule = paylaterSchedule(ctx.state, account, ctx.today);
   const open = schedule.filter((r) => !r.done);
@@ -20,10 +30,7 @@ function paylaterCard(ctx, account, info) {
   const purchases = [...new Set(open.map((r) => r.txId))].map((id) => ({ id, tx: id ? byId(ctx.state.transactions, id) : null, p: purchaseProgress(schedule, id) }));
   return html`
     <section class="card">
-      <div class="card-head">
-        <h2 class="with-badge">${badge(account.name, account.color)}${account.name}</h2>
-        <span class="amt strong">${formatRM(info.owed)}</span>
-      </div>
+      ${cardHead(ctx, account, info)}
       ${limitLine(account, info)}
       ${next ? html`
         <div class="next-due${next.late ? ' late-bg' : ''}">
@@ -48,10 +55,7 @@ function creditCard(ctx, account, info) {
   const due = account.dueDay ? nextDueDay(account, ctx.today) : null;
   return html`
     <section class="card">
-      <div class="card-head">
-        <h2 class="with-badge">${badge(account.name, account.color)}${account.name}</h2>
-        <span class="amt strong">${formatRM(info.owed)}</span>
-      </div>
+      ${cardHead(ctx, account, info)}
       ${limitLine(account, info)}
       <div class="next-due">
         <div>
