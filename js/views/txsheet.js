@@ -165,10 +165,9 @@ function renderBody(state, d, today, editing) {
       ${showMethod ? html`<div class="field"><span>How</span>${chips('method', [{ value: '', label: 'Not set' }, ...METHODS.map((m) => ({ value: m, label: m }))], d.method)}</div>` : ''}
       ${paylater ? html`
         <div class="field"><span>Pay it in</span>${chips('count', COUNTS.map((n) => ({ value: String(n), label: n === 1 ? 'One go' : `${n} months` })), String(d.count))}</div>
-        <div class="two">
-          ${textField({ name: 'firstDue', label: 'First payment', type: 'date', value: d.firstDue })}
-          ${moneyField({ name: 'fee', label: 'Fee or interest', value: d.fee })}
-        </div>
+        ${textField({ name: 'firstDue', label: 'First payment', type: 'date', value: d.firstDue })}
+        ${d.showFee || d.fee ? moneyField({ name: 'fee', label: 'Fee or interest (total)', value: d.fee })
+          : html`<button class="btn ghost small" type="button" data-act="show-fee">0% instalment · add a fee</button>`}
         <p class="hint strong" id="instalment-preview">${instalmentPreview(d)}</p>
       ` : ''}
       ${d.type === 'transfer' ? moneyField({ name: 'fee', label: 'Transfer fee (optional)', value: d.fee }) : ''}
@@ -257,6 +256,7 @@ export function openTxSheet(ctx, { tx = null, prefill = {} } = {}) {
     render: () => renderBody(ctx.state, draft, ctx.today, editing),
     on: {
       pick: onPick, save, delete: remove,
+      'show-fee': (api) => set(api, { showFee: true }),
       'view-receipt': (api, { id }) => openReceiptViewer(id, {
         onRemove: () => set(api, { receipts: draft.receipts.filter((r) => r !== id) }),
       }),

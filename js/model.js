@@ -211,11 +211,16 @@ export function splitInstalments(total, count) {
  */
 export function paylaterSchedule(state, account, today) {
   const rows = [];
-  if ((account.opening || 0) < 0) {
+  const bills = account.openingBills || [];
+  const billed = bills.reduce((s, b) => s + b.amount, 0);
+  // Bills you already had when you started: one row each (e.g. Jan, Feb, Mar).
+  bills.forEach((b, i) => rows.push({ due: b.due, amount: b.amount, label: 'Earlier bill', txId: null, n: i + 1, of: bills.length }));
+  const rest = -(account.opening || 0) - billed;
+  if (rest > 0) {
     const due = account.openingDue || (account.dueDay ? nextDueDay(account, today) : today);
-    rows.push({ due, amount: -account.opening, label: 'Current bill', txId: null, n: 1, of: 1 });
+    rows.push({ due, amount: rest, label: 'Current bill', txId: null, n: 1, of: 1 });
   }
-  let repaid = 0;
+  let repaid = rest < 0 ? -rest : 0; // a starting balance below the bills means some were already paid
   for (const t of state.transactions) {
     if (t.type === 'expense' && t.accountId === account.id) {
       const count = t.instalments?.count || 1;

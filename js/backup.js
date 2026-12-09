@@ -78,6 +78,9 @@ export function parseBackup(text) {
   addNewCategories(state);
   for (const a of state.accounts) {
     if (!isObj(a) || !isStr(a.id) || !isStr(a.name) || !ACCOUNT_TYPES[a.type] || !isInt(a.opening ?? 0)) return { error: 'An account in this backup is damaged.' };
+    if (a.openingBills != null && (!Array.isArray(a.openingBills) || !a.openingBills.every((b) => isObj(b) && isDateStr(b.due) && isInt(b.amount) && b.amount > 0))) {
+      return { error: 'An account in this backup has damaged bills.' };
+    }
   }
   for (const c of state.categories) {
     if (!isObj(c) || !isStr(c.id) || !isStr(c.name) || !['expense', 'income'].includes(c.kind)) return { error: 'A category in this backup is damaged.' };

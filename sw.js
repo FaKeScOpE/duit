@@ -1,7 +1,7 @@
 // Offline support: keep a copy of the app's own files so it opens with no signal.
 // Your money data is never here; it stays in the app's local storage.
 // Bump VERSION whenever any file changes so phones pick up the update.
-const VERSION = 'duit-20261209-2317';
+const VERSION = 'duit-20261209-2344';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

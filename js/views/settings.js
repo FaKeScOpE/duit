@@ -88,7 +88,9 @@ function askMode(a) {
 const ASK_LABEL = { balance: '', owed: ' (owed now)', available: ' (available now)' };
 
 export function openOpeningSheet(ctx) {
-  const accounts = ctx.state.accounts.filter((a) => !a.archived);
+  // Pay later accounts with a bill list are set from those bills, in the account's own screen.
+  const billed = ctx.state.accounts.filter((a) => !a.archived && a.openingBills?.length);
+  const accounts = ctx.state.accounts.filter((a) => !a.archived && !a.openingBills?.length);
   const bal = balances(ctx.state);
   const current = (a) => {
     const info = accountInfo(a, bal.get(a.id) || 0);
@@ -104,6 +106,7 @@ export function openOpeningSheet(ctx) {
         ${formError()}
         <button class="btn primary wide" type="button" data-act="save">Save balances</button>
       </form>
+      ${billed.length ? html`<p class="hint">${billed.map((a) => a.name).join(', ')}: set from ${billed.length > 1 ? 'their' : 'its'} list of bills. Tap the account on Home, then Edit.</p>` : ''}
       <p class="hint">To enter a card as "available" instead of "owed", set its limit and choose "Limit left to spend" in the account's settings.</p>`,
     on: {
       save: (api) => {

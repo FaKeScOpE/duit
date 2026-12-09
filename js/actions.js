@@ -7,6 +7,7 @@ import { byId } from './model.js';
 const TX_TYPES = ['expense', 'income', 'transfer'];
 const MAX_INSTALMENTS = 60;
 const MAX_RECEIPTS = 6;
+const MAX_OPENING_BILLS = 24;
 const AUTO_POST_LIMIT = 120; // safety stop for a recurring item left untouched for years
 
 const ok = (state, extra = {}) => ({ state, error: null, ...extra });
@@ -100,8 +101,17 @@ export function saveAccount(state, input) {
   if (display === 'available' && !limit) return fail(state, 'Enter the spending limit so the app can show what is left.');
   const openingDue = input.type === 'paylater' ? input.openingDue || '' : '';
   if (openingDue && !isDateStr(openingDue)) return fail(state, 'Pick a valid date for the current bill.');
+  const bills = input.type === 'paylater' && Array.isArray(input.openingBills) ? input.openingBills : [];
+  if (bills.length > MAX_OPENING_BILLS) return fail(state, `Up to ${MAX_OPENING_BILLS} earlier bills.`);
+  for (const b of bills) {
+    if (!isDateStr(b?.due)) return fail(state, 'Pick a due date for each bill.');
+    if (!isPositiveSen(b.amount)) return fail(state, 'Each bill needs an amount above RM 0.');
+  }
+  const openingBills = [...bills].map((b) => ({ due: b.due, amount: b.amount })).sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+  // With a bill list, what you owed at the start is exactly their total.
+  const opening = openingBills.length ? -openingBills.reduce((s, b) => s + b.amount, 0) : input.opening;
   const existing = byId(state.accounts, input.id);
-  const account = { ...existing, id: input.id || newId(), name, type: input.type, color: input.color || '#868e96', opening: input.opening, limit, dueDay, display, openingDue, archived: Boolean(input.archived) };
+  const account = { ...existing, id: input.id || newId(), name, type: input.type, color: input.color || '#868e96', opening, limit, dueDay, display, openingDue, openingBills, archived: Boolean(input.archived) };
   return ok({ ...state, accounts: replaceOrAdd(state.accounts, account) }, { id: account.id });
 }
 

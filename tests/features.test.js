@@ -105,3 +105,24 @@ test('calendar repeats on the 31st fall on the last day of short months', async 
   assert.match(ics, /RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1/);
   assert.ok(ics.includes(`SUMMARY:A${BS}${BS}B${BS}; C`));
 });
+
+test('Shopee PayLater with Jan, Feb, Mar bills: payments clear the oldest, new 0% purchases split on top', async () => {
+  const { saveAccount } = await import('../js/actions.js');
+  const { paylaterSchedule, accountInfo, balances } = await import('../js/model.js');
+  let s = emptyState();
+  const spl = () => s.accounts.find((a) => a.id === 'acc-spl');
+  s = must(saveAccount(s, { ...spl(), dueDay: 10, openingBills: [
+    { due: '2027-02-10', amount: 8000 }, { due: '2027-01-10', amount: 12000 }, { due: '2027-03-10', amount: 5000 },
+  ] })).state;
+  assert.equal(spl().opening, -25000);
+  s = must(saveTransaction(s, { type: 'expense', amount: 30000, accountId: 'acc-spl', categoryId: 'c-shop', date: TODAY, instalments: { count: 3, firstDue: '2027-01-10' } })).state;
+  s = must(saveTransaction(s, { type: 'transfer', amount: 15000, accountId: 'acc-mbb', toAccountId: 'acc-spl', date: TODAY })).state;
+  const rows = paylaterSchedule(s, spl(), TODAY).map((r) => [r.due, r.label || 'Purchase', r.remaining]);
+  assert.deepEqual(rows, [
+    ['2027-01-10', 'Earlier bill', 0], ['2027-01-10', 'Purchase', 7000],
+    ['2027-02-10', 'Earlier bill', 8000], ['2027-02-10', 'Purchase', 10000],
+    ['2027-03-10', 'Earlier bill', 5000], ['2027-03-10', 'Purchase', 10000],
+  ]);
+  assert.equal(accountInfo(spl(), balances(s).get('acc-spl')).owed, 40000);
+  assert.ok(saveAccount(s, { ...spl(), openingBills: [{ due: '2027-01-10', amount: 0 }] }).error);
+});

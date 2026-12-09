@@ -1,7 +1,7 @@
 // Account detail and the add / edit account form.
 import { html, openSheet, readFields, showError, confirmSheet } from '../ui/dom.js';
 import { ACCOUNT_TYPES, DISPLAY_MODES, PALETTE } from '../defaults.js';
-import { dueLabel, formatDate, formatRM, parseAmount, senToInput } from '../money.js';
+import { addMonths, dueLabel, formatDate, formatRM, parseAmount, senToInput } from '../money.js';
 import { accountFigure, accountInfo, accountUsage, balances, byId, isLiability, newestFirst, openingForCurrent, paylaterSchedule } from '../model.js';
 import { removeAccount, saveAccount } from '../actions.js';
 import * as store from '../store.js';
@@ -89,8 +89,10 @@ function nowValue(account, info, mode) {
 
 function initialDraft(ctx, account) {
   if (!account) {
-    return { name: '', type: 'bank', color: PALETTE[0], limitText: '', dueDay: '0', display: 'owed', openingDue: '', startMode: 'owed', nowText: '', nowTouched: false };
+    return { name: '', type: 'bank', color: PALETTE[0], limitText: '', dueDay: '0', display: 'owed', openingDue: '', startMode: 'owed', nowText: '', nowTouched: false, bills: [] };
   }
+  // A single "current bill" from before becomes the first row of the bill list.
+  const legacy = !account.openingBills?.length && account.openingDue && account.opening < 0 ? [{ due: account.openingDue, amount: -account.opening }] : [];
   const info = accountInfo(account, balances(ctx.state).get(account.id) || 0);
   const startMode = account.display === 'available' && account.limit ? 'available' : 'owed';
   return {
@@ -102,7 +104,34 @@ function initialDraft(ctx, account) {
     startMode,
     nowText: nowValue(account, info, startMode),
     nowTouched: false,
+    bills: (account.openingBills?.length ? account.openingBills : legacy).map((b) => ({ due: b.due, amt: senToInput(b.amount) })),
   };
+}
+
+/** Bill rows with whatever was typed into them. */
+function currentBills(d) {
+  return d.bills.map((b, i) => ({ due: d[`billDue-${i}`] ?? b.due, amt: d[`billAmt-${i}`] ?? b.amt }));
+}
+
+const billTotalText = (total) => `Total owed from these: ${formatRM(total)}`;
+
+/** Earlier pay later bills: one row per month (e.g. Jan, Feb, Mar). */
+function billsEditor(d) {
+  const bills = currentBills(d);
+  const total = bills.reduce((s, b) => s + (parseAmount(b.amt) || 0), 0);
+  return html`
+    <div class="field">
+      <span>Bills you already have</span>
+      ${bills.length ? html`<div class="bill-list">${bills.map((b, i) => html`
+        <div class="bill-row">
+          <input type="date" name="billDue-${i}" value="${b.due}" aria-label="Bill ${i + 1} due date">
+          <label class="money-mini"><span>RM</span><input type="text" inputmode="decimal" name="billAmt-${i}" value="${b.amt}" placeholder="0.00" aria-label="Bill ${i + 1} amount"></label>
+          <button class="icon-btn" type="button" data-act="remove-bill" data-i="${i}" aria-label="Remove bill ${i + 1}">×</button>
+        </div>`)}</div>
+        <p class="hint strong" id="bill-total">${billTotalText(total)}</p>` : ''}
+      <button class="btn ghost" type="button" data-act="add-bill">+ Add ${bills.length ? 'another month' : 'a bill (e.g. January)'}</button>
+      <p class="hint">Enter each month shown in the app as due, like Jan, Feb, Mar. Payments you record clear the oldest first. Things you buy from now on are added with "Add entry", where you choose how many months to split.</p>
+    </div>`;
 }
 
 function renderForm(account, d) {
@@ -115,16 +144,13 @@ function renderForm(account, d) {
       ${liability ? html`
         ${moneyField({ name: 'limitText', label: 'Credit or spending limit', value: d.limitText, hint: 'When your limit goes up, change it here. What you owe stays the same.' })}
         <div class="field"><span>Show on Home as</span>${chips('display', Object.entries(DISPLAY_MODES).map(([value, label]) => ({ value, label })), d.display)}</div>
-        <div class="field"><span>Enter right now as</span>${chips('startMode', [{ value: 'owed', label: 'What I owe' }, { value: 'available', label: 'What is available' }], d.startMode)}</div>
+        ${selectField({ name: 'dueDay', label: 'Payment due day', value: d.dueDay, options: [{ value: '0', label: 'Not set' }, ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: `Day ${i + 1}` }))] })}
       ` : ''}
-      ${moneyField({ name: 'nowText', label: nowLabel, value: d.nowText, hint: account ? 'Entries you already recorded are kept. Only the starting point moves to match.' : 'Entries you add later update this automatically.' })}
-      ${liability ? html`
-        <div class="two">
-          ${selectField({ name: 'dueDay', label: 'Payment due day', value: d.dueDay, options: [{ value: '0', label: 'Not set' }, ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: `Day ${i + 1}` }))] })}
-          ${d.type === 'paylater' ? textField({ name: 'openingDue', label: 'Current bill due on', type: 'date', value: d.openingDue }) : ''}
-        </div>
-        ${d.type === 'paylater' ? html`<p class="hint">"Current bill" is for what you owe right now. New purchases get their own dates when you add them.</p>` : ''}
-      ` : ''}
+      ${d.type === 'paylater' ? billsEditor(d) : ''}
+      ${d.type === 'paylater' && d.bills.length ? '' : html`
+        ${liability ? html`<div class="field"><span>${d.type === 'paylater' ? 'Or enter one total' : 'Enter right now as'}</span>${chips('startMode', [{ value: 'owed', label: 'What I owe' }, { value: 'available', label: 'What is available' }], d.startMode)}</div>` : ''}
+        ${moneyField({ name: 'nowText', label: nowLabel, value: d.nowText, hint: account ? 'Entries you already recorded are kept. Only the starting point moves to match.' : 'Entries you add later update this automatically.' })}
+      `}
       <div class="field"><span>Colour</span><div class="swatches">${PALETTE.map((c) => html`<button type="button" class="swatch${c === d.color ? ' on' : ''}" style="--c:${c}" data-act="pick" data-field="color" data-value="${c}" aria-label="Colour ${c}"></button>`)}</div></div>
       ${formError()}
       <div class="row-btns">
@@ -150,6 +176,12 @@ function openingFrom(ctx, account, d, limit) {
   return { opening: account ? openingForCurrent(ctx.state, account, target) : target };
 }
 
+/** Replace the bill rows, dropping the typed-in field copies so row numbers stay right. */
+function withBills(d, bills) {
+  const clean = Object.fromEntries(Object.entries(d).filter(([k]) => !/^bill(Due|Amt)-/.test(k)));
+  return { ...clean, bills };
+}
+
 /** Add a new account (account = null) or edit one. */
 export function openAccountForm(ctx, account = null) {
   let d = initialDraft(ctx, account);
@@ -159,9 +191,27 @@ export function openAccountForm(ctx, account = null) {
     title: account ? 'Edit account' : 'New account',
     render: () => renderForm(account, d),
     after: (el) => {
-      el.querySelector('form').addEventListener('input', (e) => sync(el, e.target.name === 'nowText' ? { nowTouched: true } : {}));
+      el.querySelector('form').addEventListener('input', (e) => {
+        sync(el, e.target.name === 'nowText' ? { nowTouched: true } : {});
+        const total = el.querySelector('#bill-total');
+        if (total) total.textContent = billTotalText(currentBills(d).reduce((s, b) => s + (parseAmount(b.amt) || 0), 0));
+      });
     },
     on: {
+      'add-bill': (api) => {
+        sync(api.el);
+        const bills = currentBills(d);
+        const last = bills[bills.length - 1]?.due;
+        const day = Number(d.dueDay) || 0;
+        const first = day ? addMonths(`${ctx.today.slice(0, 8)}01`, ctx.today.slice(8) > String(day).padStart(2, '0') ? 1 : 0, day) : ctx.today;
+        d = withBills(d, [...bills, { due: last ? addMonths(last, 1, day || Number(last.slice(8))) : first, amt: '' }]);
+        api.rerender();
+      },
+      'remove-bill': (api, { i }) => {
+        sync(api.el);
+        d = withBills(d, currentBills(d).filter((_, k) => k !== Number(i)));
+        api.rerender();
+      },
       pick: (api, { field, value }) => {
         sync(api.el, { [field]: value });
         if (field === 'startMode' && account) {
@@ -175,11 +225,18 @@ export function openAccountForm(ctx, account = null) {
         sync(api.el);
         const limit = d.limitText ? parseAmount(d.limitText) : 0;
         if (limit == null) return showError(api.el, 'Check the limit: use numbers like 2820');
-        const start = openingFrom(ctx, account, d, limit);
+        const bills = d.type === 'paylater' ? currentBills(d) : [];
+        const openingBills = [];
+        for (const b of bills) {
+          const amount = parseAmount(b.amt);
+          if (!amount) return showError(api.el, 'Enter an amount for each bill, or remove the empty one.');
+          openingBills.push({ due: b.due, amount });
+        }
+        const start = openingBills.length ? { opening: 0 } : openingFrom(ctx, account, d, limit);
         if (start.error) return showError(api.el, start.error);
         const error = store.apply(saveAccount(ctx.state, {
           ...account, name: d.name, type: d.type, color: d.color, opening: start.opening, limit,
-          dueDay: Number(d.dueDay) || 0, display: d.display, openingDue: d.openingDue, archived: account?.archived,
+          dueDay: Number(d.dueDay) || 0, display: d.display, openingDue: openingBills.length ? '' : d.openingDue, openingBills, archived: account?.archived,
         }));
         if (error) return showError(api.el, error);
         api.close();
