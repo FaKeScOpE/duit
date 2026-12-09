@@ -1,9 +1,0 @@
-{
-  "name": "duit",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "test": "node --test tests/",
-    "serve": "python -m http.server 8080"
-  }
-}
