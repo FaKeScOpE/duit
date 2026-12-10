@@ -12,6 +12,7 @@ import * as plan from './views/plan.js';
 import * as reports from './views/reports.js';
 import * as settings from './views/settings.js';
 import { openTxSheet } from './views/txsheet.js';
+import { openTxView } from './views/txview.js';
 import { RELOCK_AFTER_MS, showLock } from './views/lock.js';
 
 const VIEWS = { home, activity, plan, reports, settings };
@@ -54,6 +55,8 @@ const ctx = {
     const tx = byId(store.get().transactions, id);
     if (tx) openTxSheet(ctx, { tx });
   },
+  /** Tapping an entry shows it first; editing is a button inside. */
+  viewTx: (id) => openTxView(ctx, id, ctx.editTx),
   commitWithUndo(result, message) {
     if (result.error) { toast(result.error); return; }
     swapWithUndo(result.state, message);
@@ -64,7 +67,7 @@ const ctx = {
 // Actions every screen understands, checked before the screen's own.
 const GLOBAL_ACTIONS = {
   go: (c, { to }) => c.go(to),
-  'edit-tx': (c, { id }) => c.editTx(id),
+  'edit-tx': (c, { id }) => c.viewTx(id),
 };
 
 function render() {

@@ -1,13 +1,13 @@
 // Offline support: keep a copy of the app's own files so it opens with no signal.
 // Your money data is never here; it stays in the app's local storage.
 // Bump VERSION whenever any file changes so phones pick up the update.
-const VERSION = 'duit-20261209-2344';
+const VERSION = 'duit-20261210-1548';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
   './js/app.js', './js/store.js', './js/money.js', './js/model.js', './js/actions.js', './js/defaults.js', './js/backup.js', './js/sample.js', './js/receipts.js',
   './js/ui/dom.js', './js/ui/icons.js', './js/ui/charts.js',
-  './js/views/common.js', './js/views/home.js', './js/views/activity.js', './js/views/txsheet.js', './js/views/accounts.js',
+  './js/views/common.js', './js/views/home.js', './js/views/activity.js', './js/views/txsheet.js', './js/views/txview.js', './js/views/accounts.js',
   './js/views/plan.js', './js/views/bills.js', './js/views/paylater.js', './js/views/budgets.js', './js/views/goals.js', './js/views/debts.js', './js/views/reminders.js',
   './js/views/reports.js', './js/views/settings.js', './js/views/lock.js',
 ];

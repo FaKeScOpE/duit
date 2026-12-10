@@ -73,7 +73,7 @@ export function openAccountSheet(ctx, account) {
       },
       move: (api) => { api.close(); ctx.openTx({ type: 'transfer', accountId: account.id }); },
       edit: (api) => { api.close(); openAccountForm(ctx, byId(ctx.state.accounts, account.id)); },
-      'edit-tx': (api, { id }) => { api.close(); ctx.editTx(id); },
+      'edit-tx': (api, { id }) => { api.close(); ctx.viewTx(id); },
     },
   });
 }

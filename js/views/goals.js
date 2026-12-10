@@ -143,7 +143,7 @@ function openGoal(ctx, id) {
         api.close();
         openRecurringForm(ctx, null, { name: `${g.name} savings`, categoryId: SAVINGS_CATEGORY_ID, goalId: id, amountText: g.monthly ? senToInput(g.monthly) : '', autoPost: true });
       },
-      'edit-tx': (api, { id: txId }) => { api.close(); ctx.editTx(txId); },
+      'edit-tx': (api, { id: txId }) => { api.close(); ctx.viewTx(txId); },
       go: (api, { to }) => { api.close(); ctx.go(to); },
     },
   });
